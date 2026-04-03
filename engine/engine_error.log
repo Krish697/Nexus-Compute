@@ -1,0 +1,59 @@
+[DockerMgr] ✅ Connected to Docker daemon
+[DockerMgr] 🛡️  Guardian active — idle timeout: 30s, container control: Docker
+[DockerMgr] 👤 User activity detected — switching to ACTIVE
+[DockerMgr] ✅ Registered with Master (ID: w-615c28)
+
+=======================================================
+  ⚡ NexusCompute Host Manager Engine
+  🆔  Worker ID:  w-615c28
+  🌐  Master:     http://localhost:5000
+  🔌  Local API:  http://localhost:8080
+  🐳  Image:      hunter201105/nexus-base-image:latest
+  ⏱️   Idle timeout: 30s
+=======================================================
+
+ * Serving Flask app 'engine'
+ * Debug mode: off
+[DockerMgr] [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on http://127.0.0.1:8080
+[DockerMgr] [33mPress CTRL+C to quit[0m
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:06] "GET /api/status HTTP/1.1" 200 -
+[DockerMgr] 🔗 Socket.IO connected to Master
+[DockerMgr] 📣 Sent worker_identify: w-615c28
+[DockerMgr] ✅ Master acknowledged SID mapping for worker w-615c28
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:11] "GET /api/status HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:14] "GET /api/metrics HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:15] "GET /api/status HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:16] "GET /api/logs?tail=80 HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:18] "GET /api/metrics HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:19] "GET /api/status HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:20] "GET /api/logs?tail=80 HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:22] "GET /api/metrics HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:23] "GET /api/status HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:24] "GET /api/logs?tail=80 HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:26] "GET /api/metrics HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:27] "GET /api/status HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:28] "GET /api/logs?tail=80 HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:30] "GET /api/metrics HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:31] "GET /api/status HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:32] "GET /api/logs?tail=80 HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:34] "GET /api/metrics HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:35] "GET /api/status HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:36] "GET /api/logs?tail=80 HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:38] "GET /api/metrics HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:39] "GET /api/status HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:40] "GET /api/logs?tail=80 HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:42] "GET /api/metrics HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:43] "GET /api/status HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:44] "GET /api/logs?tail=80 HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:46] "GET /api/metrics HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:47] "GET /api/status HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:48] "GET /api/logs?tail=80 HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:50] "GET /api/metrics HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:51] "GET /api/status HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:52] "GET /api/logs?tail=80 HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:54] "GET /api/metrics HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:55] "GET /api/status HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:56] "GET /api/logs?tail=80 HTTP/1.1" 200 -
+[DockerMgr] 127.0.0.1 - - [03/Apr/2026 17:41:58] "GET /api/metrics HTTP/1.1" 200 -
+[DockerMgr] 🔌 Socket.IO disconnected from Master
