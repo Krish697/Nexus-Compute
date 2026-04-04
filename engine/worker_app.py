@@ -363,12 +363,15 @@ class SettingsDialog(tk.Toplevel):
 # Main Application Window
 # ──────────────────────────────────────────────
 class WorkerApp(tk.Tk):
-    def __init__(self, engine_url: str = "http://localhost:8080"):
+    def __init__(self, engine_url: str = "http://localhost:8080",
+                 master_url: str = "http://localhost:5000"):
         super().__init__()
-        self.engine_url = engine_url.rstrip("/")
-        self._last_logs = ""
-        self._engine_ok = False
+        self.engine_url  = engine_url.rstrip("/")
+        self.master_url  = master_url.rstrip("/")   # master server on the OTHER machine
+        self._last_logs  = ""
+        self._engine_ok  = False
         self._paused_by_user = False
+        self._engine_proc    = None   # subprocess handle for restart
 
         self.title("NexusCompute — Worker Node")
         self.configure(bg=C["bg"])
@@ -645,7 +648,17 @@ class WorkerApp(tk.Tk):
 
         section("🌐  Connection")
         self._eng_url_var    = tk.StringVar(value=self.engine_url)
-        field("Engine URL", self._eng_url_var)
+        field("Engine URL", self._eng_url_var,
+              placeholder="http://localhost:8080")
+
+        self._master_url_var = tk.StringVar(value=self.master_url)
+        master_entry = field("Master Server URL", self._master_url_var,
+                             placeholder="http://192.168.1.x:5000")
+        # Highlight the master URL field in cyan so it's obvious
+        master_entry.configure(fg=C["cyan"])
+        tk.Label(wrap, text="  ↑ Change this to your master laptop's IP when on another PC",
+                 bg=C["bg"], fg=C["yellow"], font=("Segoe UI", 8)
+                 ).pack(anchor="w", padx=(145, 0), pady=(0, 6))
 
         section("⏱  Anti-Lag Guardian")
         self._timeout_var = tk.StringVar(value="30")
@@ -935,24 +948,75 @@ class WorkerApp(tk.Tk):
                 pass
 
     def _apply_settings(self):
-        new_url = self._eng_url_var.get().strip()
-        if new_url:
-            self.engine_url = new_url
-        # Push config to engine
+        new_eng = self._eng_url_var.get().strip()
+        new_master = self._master_url_var.get().strip()
+
+        if new_eng:
+            self.engine_url = new_eng
+
+        master_changed = new_master and new_master != self.master_url
+        if master_changed:
+            self.master_url = new_master
+
+        # Push config (idle timeout, image) to running engine
         if self._engine_ok:
             try:
                 requests.post(f"{self.engine_url}/api/config", json={
                     "idle_timeout": int(self._timeout_var.get()),
                     "image_name":   self._image_var.get().strip(),
                 }, timeout=3)
-                self._settings_status.configure(
-                    text="✅ Settings applied", fg=C["green"])
-            except Exception as e:
-                self._settings_status.configure(
-                    text=f"❌ {e}", fg=C["red"])
+            except Exception:
+                pass
+
+        # If master URL changed, restart the engine with new master
+        if master_changed:
+            self._settings_status.configure(
+                text="🔄 Restarting engine with new Master URL…", fg=C["cyan"])
+            self.after(200, self._restart_engine_with_new_master)
+        elif self._engine_ok:
+            self._settings_status.configure(
+                text="✅ Settings applied", fg=C["green"])
         else:
             self._settings_status.configure(
                 text="⚠ Engine offline — settings saved locally", fg=C["yellow"])
+
+    def _restart_engine_with_new_master(self):
+        """Kill the current engine and restart it with the new Master URL."""
+        # Stop old engine
+        if self._engine_proc and self._engine_proc.poll() is None:
+            try:
+                self._engine_proc.terminate()
+                self._engine_proc.wait(timeout=4)
+            except Exception:
+                try: self._engine_proc.kill()
+                except Exception: pass
+
+        # Also try to kill via HTTP
+        try:
+            requests.post(f"{self.engine_url}/api/shutdown", timeout=1)
+        except Exception:
+            pass
+
+        import time as _t
+        _t.sleep(1.0)
+
+        new_proc = _start_engine_process(
+            master_url=self.master_url,
+            port=int(self.engine_url.split(":")[-1]) if ":" in self.engine_url else 8080,
+        )
+        if new_proc:
+            self._engine_proc = new_proc
+            if _wait_for_engine(self.engine_url, timeout=12):
+                self._settings_status.configure(
+                    text=f"✅ Engine restarted → Master: {self.master_url}",
+                    fg=C["green"])
+            else:
+                self._settings_status.configure(
+                    text="⚠ Engine started but not responding yet — wait a moment",
+                    fg=C["yellow"])
+        else:
+            self._settings_status.configure(
+                text="❌ Failed to restart engine", fg=C["red"])
 
     def _open_settings(self):
         SettingsDialog(
@@ -1107,7 +1171,8 @@ def main():
                     print("⚠  Engine may still be starting — GUI will retry")
 
     # ── Launch GUI ──
-    gui = WorkerApp(engine_url=engine_url)
+    gui = WorkerApp(engine_url=engine_url, master_url=args.master)
+    gui._engine_proc = engine_proc   # so Settings tab can restart it
 
     def _on_close():
         """Kill engine subprocess when GUI is closed."""
