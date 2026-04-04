@@ -62,7 +62,8 @@ C = {
     "gauge_track": "#1f2d45",
 }
 
-POLL_INTERVAL_MS = 4000   # refresh every 4 s (reduced from 2 s for lower CPU)
+POLL_INTERVAL_MS  = 2000   # refresh every 2 s
+_LERP_STEP        = 0.18   # smoothing factor for gauge/bar animations (~60 fps)
 
 
 # ──────────────────────────────────────────────
@@ -98,7 +99,7 @@ class RingGauge(tk.Canvas):
             self._animating = False
             self._draw(self._value)
             return
-        self._value += diff * 0.25
+        self._value += diff * _LERP_STEP
         self._animating = True
         self._draw(self._value)
         self.after(16, self._animate)   # ~60 fps
@@ -135,9 +136,13 @@ class RingGauge(tk.Canvas):
 # Horizontal mini-bar (disk / per-core)
 # ──────────────────────────────────────────────
 class MiniBar(tk.Frame):
+    """Animated horizontal bar with smooth lerp fill."""
     def __init__(self, parent, label="", color=C["blue"], **kwargs):
         super().__init__(parent, bg=C["card"], **kwargs)
-        self._color = color
+        self._color   = color
+        self._current = 0.0
+        self._target  = 0.0
+        self._anim_id = None
         tk.Label(self, text=label, bg=C["card"],
                  fg=C["muted"], font=("Segoe UI", 8), width=6,
                  anchor="w").pack(side="left")
@@ -152,10 +157,25 @@ class MiniBar(tk.Frame):
         self._pct_lbl.pack(side="left")
 
     def set_value(self, v: float):
-        v = max(0.0, min(100.0, float(v)))
-        w = int((v / 100.0) * 140)
-        self._fill.place_configure(width=w)
+        self._target = max(0.0, min(100.0, float(v)))
+        if self._anim_id is None:
+            self._animate()
+
+    def _animate(self):
+        diff = self._target - self._current
+        if abs(diff) < 0.5:
+            self._current = self._target
+            self._anim_id = None
+            self._apply(self._current)
+            return
+        self._current += diff * _LERP_STEP
+        self._apply(self._current)
+        self._anim_id = self.after(16, self._animate)  # 60 fps
+
+    def _apply(self, v):
+        w     = int((v / 100.0) * 140)
         color = C["green"] if v < 60 else (C["yellow"] if v < 82 else C["red"])
+        self._fill.place_configure(width=w)
         self._fill.configure(bg=color)
         self._pct_lbl.configure(text=f"{int(v)}%")
 
@@ -165,48 +185,50 @@ class MiniBar(tk.Frame):
 # ──────────────────────────────────────────────
 class StatusDot(tk.Frame):
     COLORS = {
-        "idle":     C["green"],
-        "busy":     C["blue"],
-        "paused":   C["yellow"],
-        "offline":  C["muted"],
-        "active":   C["cyan"],
-        "error":    C["red"],
+        "idle":        C["green"],
+        "computing":   C["red"],
+        "busy":        C["red"],
+        "user_active": "#fbbf24",
+        "paused":      C["yellow"],
+        "offline":     C["muted"],
+        "active":      C["cyan"],
+        "error":       C["red"],
     }
 
     def __init__(self, parent, **kwargs):
         super().__init__(parent, bg=C["card2"], **kwargs)
-        self._canvas = tk.Canvas(self, width=10, height=10,
+        self._canvas = tk.Canvas(self, width=12, height=12,
                                  bg=C["card2"], highlightthickness=0)
-        self._canvas.pack(side="left", padx=(0, 5))
+        self._canvas.pack(side="left", padx=(0, 6))
         self._lbl = tk.Label(self, bg=C["card2"],
                              fg=C["muted"], font=("Segoe UI", 9))
         self._lbl.pack(side="left")
-        self._pulse_state = 0
-        self._current_color = C["muted"]
+        self._phase     = 0.0
+        self._color     = C["muted"]
+        self._anim_id   = None
         self.set("offline", "Offline")
 
     def set(self, state: str, text: str = ""):
-        color = self.COLORS.get(state, C["muted"])
-        self._current_color = color
-        self._canvas.delete("all")
-        self._canvas.create_oval(1, 1, 9, 9, fill=color, outline="")
-        self._lbl.configure(text=text or state.capitalize(),
+        self._color = self.COLORS.get(state, C["muted"])
+        self._lbl.configure(text=text or state.replace("_", " ").capitalize(),
                             fg=C["text"])
-        self._pulse_state = 0
+        self._phase = 0.0
+        # cancel any running pulse before starting fresh
+        if self._anim_id:
+            try: self.after_cancel(self._anim_id)
+            except Exception: pass
         self._pulse()
 
     def _pulse(self):
-        if getattr(self, "_canvas", None) is None or not self.winfo_exists():
+        if not self.winfo_exists():
             return
-        self._pulse_state += 1
-        alpha = abs(math.sin(self._pulse_state * 0.15))
-        # Tkinter doesn't support real transparency, so we toggle glow size
-        r = 4 + int(alpha * 2)
+        self._phase += 0.08          # smooth sine wave
+        r = int(4 + 1.8 * abs(math.sin(self._phase)))
         try:
             self._canvas.delete("all")
-            self._canvas.create_oval(5 - r, 5 - r, 5 + r, 5 + r,
-                                     fill=self._current_color, outline="")
-            self.after(800, self._pulse)
+            self._canvas.create_oval(6 - r, 6 - r, 6 + r, 6 + r,
+                                     fill=self._color, outline="")
+            self._anim_id = self.after(40, self._pulse)  # 25 fps — silky
         except Exception:
             pass
 
@@ -778,11 +800,19 @@ class WorkerApp(tk.Tk):
         else:
             self._pause_btn.configure(text="⏸  Pause", bg=C["yellow"])
 
-        # ── Logs ──────────────────────────────
+        # ── Logs — incremental append, no flicker ─
         raw = logs.get("logs", "")
         if raw and raw != self._last_logs:
+            if self._last_logs and raw.startswith(self._last_logs[:80]):
+                # Only append the truly new tail
+                new_part = raw[len(self._last_logs):].strip()
+                if new_part:
+                    self._log_panel.append(new_part)
+            else:
+                # Full replace (e.g. new task, logs cleared)
+                self._log_panel.set_text(raw)
             self._last_logs = raw
-            self._log_panel.set_text(raw)
+
 
         # ── Status bar ────────────────────────
         ram_used = metrics.get("ram_used_gb", 0)

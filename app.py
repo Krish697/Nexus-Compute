@@ -152,7 +152,7 @@ def register_worker():
 
 @app.route("/api/heartbeat", methods=["POST"])
 def heartbeat():
-    """Update a worker's metrics."""
+    """Update a worker's metrics. Triggers queued task dispatch when a node goes idle."""
     data = request.json
     worker_id = data.get("id")
 
@@ -165,12 +165,22 @@ def heartbeat():
         raw_status = data.get("status", workers[worker_id]["status"])
         normalised = _STATUS_MAP.get(raw_status, raw_status)
 
+        # Detect worker transitioning TO idle — may unblock queued tasks
+        prev_status = workers[worker_id].get("status", "")
+        just_became_idle = (normalised == "idle" and prev_status != "idle")
+
         workers[worker_id].update({
             "cpu":       data.get("cpu", 0),
             "ram":       data.get("ram", 0),
             "status":    normalised,
             "last_seen": time.time(),
         })
+
+        # Collect queued tasks to dispatch (outside lock body, below)
+        queued_task_ids = [
+            t["id"] for t in tasks.values()
+            if t.get("status") == "queued"
+        ] if just_became_idle else []
 
         # Check if this worker is assigned to any running task (polling fallback)
         assigned_task = None
@@ -187,6 +197,20 @@ def heartbeat():
                         break
             if assigned_task:
                 break
+
+    # Dispatch queued tasks now that a node is free — done outside the lock
+    if queued_task_ids:
+        def _dispatch_queued():
+            import time as _time
+            _time.sleep(0.3)  # tiny delay so the worker fully registers as idle first
+            for tid in queued_task_ids:
+                t = tasks.get(tid)
+                if t and t.get("status") == "queued":
+                    print(f"[Queue] Node {worker_id} became idle — dispatching queued task {tid}")
+                    distribute_task(tid)
+            broadcast_state()
+        import threading as _threading
+        _threading.Thread(target=_dispatch_queued, daemon=True).start()
 
     broadcast_state()
     return jsonify({"status": "ok", "assigned_task": assigned_task})
@@ -293,6 +317,7 @@ def upload_task():
                 "results": [],
                 "progress": 0,
                 "failure_reason": None,
+                "dataset_path":     dataset_path,
                 "original_filename": dataset.filename,
                 "scan_report": {
                     "safe": scan_report["safe"],
@@ -304,14 +329,13 @@ def upload_task():
 
         # Initialize gradient store if gradient_avg task
         if task_type == "gradient_avg":
-            # With a single worker, each container run = one round.
-            # Limit max_rounds to 1 per worker to avoid the task
-            # waiting forever for reruns that won't come automatically.
-            effective_rounds = max_rounds if n_workers > 1 else 1
+            # Use max_rounds as-is for any number of workers.
+            # After each round completes, the Master re-emits task_assigned
+            # to trigger a new container run for round N+1.
             gradient_store.init_task(
                 task_id=task_id,
                 expected_workers=n_workers,
-                max_rounds=effective_rounds,
+                max_rounds=max_rounds,
             )
 
         # If we have idle workers, distribute immediately
@@ -575,6 +599,38 @@ def submit_gradients():
             tasks[task_id]["progress"] = round((current_round / max(max_rounds, 1)) * 100)
 
     broadcast_state()
+
+    # ── Re-dispatch workers for the next round if round just completed ──
+    if result.get("round_complete") and not result.get("all_done"):
+        next_round = result.get("round", 1) + 1
+        task_obj   = tasks.get(task_id)
+        if task_obj:
+            assigned = task_obj.get("assigned_workers", [])
+            for assignment in assigned:
+                wid      = assignment["worker_id"]
+                shard    = assignment["shard_idx"]
+                sid      = worker_sids.get(wid)
+                total_sh = task_obj["shards"]["num_shards"]
+                payload  = {
+                    "task_id":      task_id,
+                    "script_name": task_obj["script_name"],
+                    "task_type":    "gradient_avg",
+                    "total_shards": total_sh,
+                    "docker_image": DOCKER_IMAGE,
+                    "round_num":    next_round,
+                    "assignments":  [{"worker_id": wid, "shard_idx": shard}],
+                }
+                with lock:
+                    # Mark worker computing again for next round
+                    if wid in workers:
+                        workers[wid]["status"] = "computing"
+                if sid:
+                    print(f"[Round] Emitting round {next_round} to worker={wid} shard={shard}")
+                    socketio.emit("task_assigned", payload, room=sid)
+                else:
+                    socketio.emit("task_assigned", payload)
+            broadcast_state()
+
     return jsonify(result)
 
 
@@ -672,31 +728,66 @@ def get_logs():
 # ──────────────────────────────────────────────
 
 def distribute_task(task_id):
-    """Assign shards to idle workers and notify them (Docker-aware)."""
+    """Assign shards to idle workers only and notify them. Never assigns to user_active/computing nodes."""
     task = tasks.get(task_id)
     if not task:
         return
 
+    # Only pick strictly idle workers — user_active and computing are excluded
     idle = get_idle_workers()
     if not idle:
+        print(f"[Dispatch] No idle workers for task {task_id} — stays queued")
         return
 
     shard_dir = f"temp/shards/{task_id}"
+
+    # Re-shard dynamically if shard count doesn't match current idle worker count
+    # (e.g. task was queued when 0 workers available, now 1+ workers are idle)
+    existing_shards = sorted(os.listdir(shard_dir)) if os.path.exists(shard_dir) else []
+    if len(existing_shards) == 0 or len(existing_shards) != len(idle):
+        try:
+            dataset_path = os.path.join("temp", task.get("original_filename", ""))
+            # Prefer stored path if available
+            dataset_path = task.get("dataset_path") or dataset_path
+            if os.path.exists(dataset_path):
+                from sharding import create_shards as _cs
+                new_shard_info = _cs(dataset_path, len(idle), shard_dir)
+                existing_shards = sorted(os.listdir(shard_dir))
+                with lock:
+                    task["shards"] = new_shard_info
+                print(f"[Dispatch] Re-sharded task {task_id} into {len(existing_shards)} shard(s) for {len(idle)} worker(s)")
+        except Exception as e:
+            print(f"[Dispatch] Re-shard failed for {task_id}: {e}")
+
     shards = sorted(os.listdir(shard_dir)) if os.path.exists(shard_dir) else []
+    if not shards:
+        print(f"[Dispatch] No shards found for task {task_id}")
+        return
 
     assignments_made = []
     with lock:
         task["status"] = "running"
+        task["assigned_workers"] = []   # clear any stale assignments from queued state
         for i, shard in enumerate(shards):
             if i < len(idle):
                 worker = idle[i]
-                worker["status"] = "busy"
+                # Double-check worker is still idle inside the lock
+                if workers.get(worker["id"], {}).get("status") != "idle":
+                    continue
+                worker["status"] = "computing"   # was incorrectly 'busy'
                 assignment = {
                     "worker_id": worker["id"],
                     "shard_idx": i,
                 }
                 task["assigned_workers"].append(assignment)
                 assignments_made.append((worker["id"], i))
+
+    if not assignments_made:
+        # All candidates became non-idle between check and lock — re-queue
+        with lock:
+            task["status"] = "queued"
+        print(f"[Dispatch] All workers became unavailable — re-queued task {task_id}")
+        return
 
     # Emit to each assigned worker's specific socket room (targeted, not broadcast)
     dispatched = 0

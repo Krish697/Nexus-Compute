@@ -346,22 +346,24 @@ def on_task_assigned(task_data):
     """Called when the Master assigns a task to this worker."""
     global current_task
 
-    task_id = task_data.get("task_id")
-    shard_idx = task_data.get("shard_idx", 0)
-    task_type = task_data.get("task_type", "csv_merge")
+    task_id    = task_data.get("task_id")
+    shard_idx  = task_data.get("shard_idx", 0)
+    task_type  = task_data.get("task_type", "csv_merge")
+    round_num  = task_data.get("round_num", 1)   # multi-round gradient averaging
 
-    if current_task["active"] and current_task["task_id"] == task_id:
-        return
+    if current_task["active"] and current_task["task_id"] == task_id and \
+       current_task.get("round_num") == round_num:
+        return   # already running this exact round
 
-    log.info(f"📥 Task assigned: {task_id}, shard {shard_idx}, type {task_type}")
+    log.info(f"📥 Task assigned: {task_id}, shard {shard_idx}, type {task_type}, round {round_num}")
 
-    # Mark as pending immediately so the GUI shows task info right away
     current_task = {
-        "active": True,
-        "task_id": task_id,
-        "shard_idx": shard_idx,
-        "task_type": task_type,
-        "started_at": __import__("time").strftime("%Y-%m-%dT%H:%M:%S"),
+        "active":           True,
+        "task_id":          task_id,
+        "shard_idx":        shard_idx,
+        "task_type":        task_type,
+        "round_num":        round_num,
+        "started_at":       __import__("time").strftime("%Y-%m-%dT%H:%M:%S"),
         "container_status": "starting",
     }
 
@@ -372,6 +374,7 @@ def on_task_assigned(task_data):
             master_url=engine_config["master_url"],
             worker_id=engine_config["worker_id"],
             task_type=task_type,
+            extra_env={"ROUND_NUM": str(round_num)},
         )
 
         if result.get("success"):
@@ -483,12 +486,11 @@ def main():
     else:
         log.warning("Docker not available — container features disabled")
 
-    # Initialize Guardian (anti-lag)
+    # Initialize Guardian (anti-lag) — created first, master_client wired after
     guardian = EngineGuardian(
         docker_manager=docker_mgr,
         idle_timeout=args.idle_timeout,
     )
-    guardian.start()
 
     # Initialize Master Client (dynamic registry + heartbeats)
     master_client = MasterClient(
@@ -498,6 +500,10 @@ def main():
     )
     master_client.on_task_aborted_callback = on_task_aborted
     master_client.start()
+
+    # Wire guardian → master_client so pausing/resuming updates the dashboard
+    guardian._master_client = master_client
+    guardian.start()
 
     # Graceful shutdown
     def shutdown(sig, frame):

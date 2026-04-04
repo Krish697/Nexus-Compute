@@ -118,16 +118,20 @@ class GradientStore:
             )
 
             result = {
-                "stored": True,
-                "round": round_num,
-                "received": received,
-                "expected": expected,
-                "complete": received >= expected,
+                "stored":        True,
+                "round":         round_num,
+                "received":      received,
+                "expected":      expected,
+                "complete":      received >= expected,
+                "round_complete": received >= expected,   # round just finished
+                "all_done":      False,   # filled in after averaging below
             }
 
             # If all workers reported, trigger averaging
             if received >= expected:
                 self._average_round(task_id, round_num)
+                task = self._store[task_id]   # re-read after averaging
+                result["all_done"] = (task["status"] == "completed")
 
             return result
 

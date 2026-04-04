@@ -136,10 +136,11 @@ class DockerManager:
             
             env_vars = {
                 "MASTER_URL": container_master_url,
-                "TASK_ID": task_id,
+                "TASK_ID":    task_id,
                 "SHARD_INDEX": str(shard_idx),
-                "WORKER_ID": worker_id,
-                "TASK_TYPE": task_type,
+                "WORKER_ID":  worker_id,
+                "TASK_TYPE":  task_type,
+                "ROUND_NUM":  str(extra_env.get("ROUND_NUM", 1) if extra_env else 1),
             }
 
             if extra_env:
@@ -164,10 +165,10 @@ class DockerManager:
                     name=container_name,
                     environment=env_vars,
                     detach=True,
-                    # Resource limits to prevent lab PC lag
-                    mem_limit="2g",
+                    # Resource limits — allow up to 90% of one core (heavy tasks need room)
+                    mem_limit="4g",
                     cpu_period=100000,
-                    cpu_quota=50000,  # 50% of one CPU core
+                    cpu_quota=90000,  # 90% of one CPU core (was 50% — too slow for heavy NNs)
                     # Network for reaching the Master
                     network_mode="bridge",
                     # Extra hosts for reaching host machine

@@ -9,13 +9,27 @@ import pandas as pd
 import numpy as np
 
 
+def _safe_read_csv(filepath):
+    """
+    Read a CSV trying multiple encodings so files from any locale/device work.
+    Order: UTF-8  →  UTF-8-sig (Excel BOM)  →  latin-1  →  cp1252  →  replace errors.
+    """
+    for enc in ("utf-8", "utf-8-sig", "latin-1", "cp1252"):
+        try:
+            return pd.read_csv(filepath, encoding=enc)
+        except (UnicodeDecodeError, ValueError):
+            continue
+    # Absolute fallback — replace unreadable bytes with '?'
+    return pd.read_csv(filepath, encoding="utf-8", errors="replace")
+
+
 def analyze_dataset(filepath):
     """
     Analyze a CSV dataset and return metadata.
     Returns dict with row_count, col_count, columns, memory_mb, dtypes.
     """
     try:
-        df = pd.read_csv(filepath)
+        df = _safe_read_csv(filepath)
         memory_mb = round(df.memory_usage(deep=True).sum() / (1024 * 1024), 2)
         return {
             "row_count": len(df),
@@ -35,7 +49,7 @@ def create_shards(filepath, n_workers, output_dir="temp/shards"):
     Returns list of shard file paths.
     """
     os.makedirs(output_dir, exist_ok=True)
-    df = pd.read_csv(filepath)
+    df = _safe_read_csv(filepath)
     total_rows = len(df)
 
     if n_workers <= 0:
