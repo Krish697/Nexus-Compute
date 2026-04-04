@@ -307,7 +307,7 @@ class LogPanel(tk.Frame):
 # Settings Dialog
 # ──────────────────────────────────────────────
 class SettingsDialog(tk.Toplevel):
-    def __init__(self, parent, engine_url: str,
+    def __init__(self, parent, engine_url: str, master_url: str,
                  on_save, **kwargs):
         super().__init__(parent, **kwargs)
         self.title("Settings")
@@ -317,20 +317,34 @@ class SettingsDialog(tk.Toplevel):
 
         pad = {"padx": 20, "pady": 6}
 
-        tk.Label(self, text="⚙  Engine Settings", bg=C["bg2"],
+        tk.Label(self, text="⚙  NexusCompute Settings", bg=C["bg2"],
                  fg=C["cyan"], font=("Segoe UI", 13, "bold"),
                  anchor="w").pack(fill="x", padx=20, pady=(18, 6))
 
         # Engine URL
-        tk.Label(self, text="Engine URL (localhost:8080)", bg=C["bg2"],
+        tk.Label(self, text="Engine URL (this machine)", bg=C["bg2"],
                  fg=C["muted"], font=("Segoe UI", 9), anchor="w"
                  ).pack(fill="x", **pad)
         self._engine_var = tk.StringVar(value=engine_url)
-        eng_entry = tk.Entry(self, textvariable=self._engine_var,
-                             bg=C["bg3"], fg=C["text"], relief="flat",
-                             insertbackground=C["cyan"], bd=6,
-                             font=("Segoe UI", 10), width=36)
-        eng_entry.pack(**pad)
+        tk.Entry(self, textvariable=self._engine_var,
+                 bg=C["bg3"], fg=C["text"], relief="flat",
+                 insertbackground=C["cyan"], bd=6,
+                 font=("Segoe UI", 10), width=36).pack(**pad)
+
+        # Master URL — the important one for multi-laptop setups
+        tk.Label(self, text="Master Server URL  ← change on remote PC",
+                 bg=C["bg2"], fg=C["yellow"], font=("Segoe UI", 9), anchor="w"
+                 ).pack(fill="x", **pad)
+        self._master_var = tk.StringVar(value=master_url)
+        master_entry = tk.Entry(self, textvariable=self._master_var,
+                                bg=C["bg3"], fg=C["cyan"], relief="flat",
+                                insertbackground=C["cyan"], bd=6,
+                                font=("Segoe UI", 10), width=36)
+        master_entry.pack(**pad)
+        tk.Label(self,
+                 text="  e.g.  http://192.168.1.42:5000",
+                 bg=C["bg2"], fg=C["muted"], font=("Segoe UI", 8)
+                 ).pack(fill="x", padx=20, pady=(0, 4))
 
         sep = tk.Frame(self, height=1, bg=C["border"])
         sep.pack(fill="x", padx=20, pady=10)
@@ -342,20 +356,22 @@ class SettingsDialog(tk.Toplevel):
                   relief="flat", font=("Segoe UI", 9), cursor="hand2",
                   padx=16, pady=6, bd=0,
                   command=self.destroy).pack(side="right", padx=(6, 0))
-        tk.Button(btn_frame, text="Save", bg=C["blue"], fg="white",
+        tk.Button(btn_frame, text="Save & Apply", bg=C["blue"], fg="white",
                   relief="flat", font=("Segoe UI", 9, "bold"), cursor="hand2",
                   padx=16, pady=6, bd=0,
                   command=lambda: self._save(on_save)).pack(side="right")
 
         self.update_idletasks()
-        # Centre over parent
         px, py = parent.winfo_x(), parent.winfo_y()
         pw, ph = parent.winfo_width(), parent.winfo_height()
         w, h = self.winfo_width(), self.winfo_height()
         self.geometry(f"+{px + pw//2 - w//2}+{py + ph//2 - h//2}")
 
     def _save(self, callback):
-        callback(self._engine_var.get().strip())
+        callback(
+            self._engine_var.get().strip(),
+            self._master_var.get().strip()
+        )
         self.destroy()
 
 
@@ -997,32 +1013,50 @@ class WorkerApp(tk.Tk):
         except Exception:
             pass
 
-        import time as _t
-        _t.sleep(1.0)
-
-        new_proc = _start_engine_process(
-            master_url=self.master_url,
-            port=int(self.engine_url.split(":")[-1]) if ":" in self.engine_url else 8080,
-        )
-        if new_proc:
-            self._engine_proc = new_proc
-            if _wait_for_engine(self.engine_url, timeout=12):
-                self._settings_status.configure(
-                    text=f"✅ Engine restarted → Master: {self.master_url}",
-                    fg=C["green"])
+        import threading as _th
+        def _do_restart():
+            import time as _t
+            # Stop old engine process
+            if self._engine_proc and self._engine_proc.poll() is None:
+                try:
+                    self._engine_proc.terminate()
+                    self._engine_proc.wait(timeout=4)
+                except Exception:
+                    try: self._engine_proc.kill()
+                    except Exception: pass
+            # Also try HTTP shutdown
+            try:
+                requests.post(f"{self.engine_url}/api/shutdown", timeout=1)
+            except Exception:
+                pass
+            _t.sleep(1.2)   # brief pause in background — UI stays responsive
+            port = int(self.engine_url.split(":")[-1]) if ":" in self.engine_url else 8080
+            new_proc = _start_engine_process(master_url=self.master_url, port=port)
+            if new_proc:
+                self._engine_proc = new_proc
+                ok = _wait_for_engine(self.engine_url, timeout=15)
+                msg = (f"✅ Connected → Master: {self.master_url}"
+                       if ok else "⚠ Engine started — connecting...")
+                color = C["green"] if ok else C["yellow"]
             else:
-                self._settings_status.configure(
-                    text="⚠ Engine started but not responding yet — wait a moment",
-                    fg=C["yellow"])
-        else:
-            self._settings_status.configure(
-                text="❌ Failed to restart engine", fg=C["red"])
+                msg   = "❌ Failed to restart engine"
+                color = C["red"]
+            # Update UI from main thread safely
+            self.after(0, lambda: self._settings_status.configure(text=msg, fg=color))
+        _th.Thread(target=_do_restart, daemon=True).start()
 
     def _open_settings(self):
-        SettingsDialog(
-            self, self.engine_url,
-            on_save=lambda url: setattr(self, "engine_url", url)
-        )
+        def _on_save(eng_url, master_url):
+            self.engine_url = eng_url
+            new_master = master_url
+            if new_master and new_master != self.master_url:
+                self.master_url = new_master
+                # Update the Settings tab var too if it exists
+                if hasattr(self, "_master_url_var"):
+                    self._master_url_var.set(new_master)
+                # Restart engine with new master in background
+                self.after(100, self._restart_engine_with_new_master)
+        SettingsDialog(self, self.engine_url, self.master_url, on_save=_on_save)
 
     # ── Utilities ─────────────────────────────
     def _status(self, msg: str, level: str = "info"):
